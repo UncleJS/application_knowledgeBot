@@ -1,0 +1,12 @@
+[project]
+name = "knowledgebot"
+version = "0.1.0"
+description = "Local, private document knowledge bot (RAG) running entirely in rootless Podman"
+license = "AGPL-3.0-or-later"
+authors = [{ name = "UncleJS" }]
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -p no:cacheprovider"
+markers = ["integration: needs the running kbot pod"]

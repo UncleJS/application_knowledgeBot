@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Account · Knowledge Bot{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Account</h1>
+  <p class="muted">Signed in as <strong>{{ user.username }}</strong> ({{ user.role }}).</p>
+  <h2>Change password</h2>
+  <form method="post" action="/account/password" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <label>Current password <input name="current" type="password" autocomplete="current-password" required></label>
+    <label>New password (min. 10 characters) <input name="new" type="password" autocomplete="new-password" minlength="10" required></label>
+    <label>Confirm new password <input name="confirm" type="password" autocomplete="new-password" minlength="10" required></label>
+    <button class="btn btn-primary" type="submit">Change password</button>
+  </form>
+</section>
+{% endblock %}

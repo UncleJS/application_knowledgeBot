@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
+# Web app (FastAPI). Image is built by scripts/build.sh from the repo's Containerfile.
+
+[Unit]
+Description=Knowledge Bot web app
+After=kbot-db.service kbot-ollama.service
+Wants=kbot-db.service kbot-ollama.service
+
+[Container]
+ContainerName=kbot-app
+Pod=kbot.pod
+Image=localhost/kbot-app:latest
+Exec=app
+Volume=kbot-docs.volume:/data/docs
+Secret=kbot-db-password
+Secret=kbot-session-key
+Secret=kbot-admin-password
+Environment=KBOT_DB_PASSWORD_FILE=/run/secrets/kbot-db-password
+Environment=KBOT_SESSION_KEY_FILE=/run/secrets/kbot-session-key
+Environment=KBOT_ADMIN_PASSWORD_FILE=/run/secrets/kbot-admin-password
+Environment=KBOT_PORT=10010
+Environment=KBOT_LLM_MODEL=qwen3:8b
+Environment=KBOT_EMBED_MODEL=bge-m3
+HealthCmd=curl -fsS http://127.0.0.1:10010/healthz -o /dev/null
+HealthInterval=30s
+HealthStartPeriod=120s
+Label=io.kbot.project=knowledgebot
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
+
+[Unit]
+Description=Knowledge Bot MariaDB (LTS)
+
+[Container]
+ContainerName=kbot-db
+Pod=kbot.pod
+Image=docker.io/library/mariadb:12.3
+Volume=kbot-db-data.volume:/var/lib/mysql
+Secret=kbot-db-root-password
+Secret=kbot-db-password
+Environment=MARIADB_ROOT_PASSWORD_FILE=/run/secrets/kbot-db-root-password
+Environment=MARIADB_PASSWORD_FILE=/run/secrets/kbot-db-password
+Environment=MARIADB_USER=kbot
+Environment=MARIADB_DATABASE=kbot
+Environment=MARIADB_AUTO_UPGRADE=1
+Exec=--default-time-zone=+00:00 --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --bind-address=127.0.0.1
+HealthCmd=healthcheck.sh --connect --innodb_initialized
+HealthInterval=15s
+HealthStartPeriod=60s
+Label=io.kbot.project=knowledgebot
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

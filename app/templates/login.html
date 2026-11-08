@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Sign in · Knowledge Bot{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Sign in</h1>
+  <p class="muted">Ask questions about your organisation's documents.</p>
+  <form method="post" action="/login" class="stack">
+    <label>Username
+      <input name="username" autocomplete="username" required autofocus value="{{ username or '' }}">
+    </label>
+    <label>Password
+      <input name="password" type="password" autocomplete="current-password" required>
+    </label>
+    <button class="btn btn-primary" type="submit">Sign in</button>
+  </form>
+</section>
+{% endblock %}

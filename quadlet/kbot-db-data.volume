@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
+
+[Unit]
+Description=Knowledge Bot volume: MariaDB data
+
+[Volume]
+VolumeName=kbot-db-data
+Label=io.kbot.project=knowledgebot

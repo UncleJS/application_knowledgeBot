@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Documents · Knowledge Bot{% endblock %}
+{% block content %}
+<h1>Documents</h1>
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Upload</h2>
+    <form method="post" action="/documents/upload" enctype="multipart/form-data" class="stack" id="upload-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <label>Collection
+        <select name="collection_id" required>
+          {% for c in collections %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="dropzone" id="dropzone">
+        <input type="file" name="files" id="files" multiple required>
+        <span id="dropzone-text">Drop files here or click to choose</span>
+        <small class="muted">Accepted: {{ allowed }} · max {{ max_mb }} MB each</small>
+      </label>
+      <button class="btn btn-primary" type="submit">Upload &amp; index</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Collections</h2>
+    <table class="table">
+      <thead><tr><th>Name</th><th>Docs</th><th>Visible to</th><th></th></tr></thead>
+      <tbody>
+      {% for c in collections %}
+        <tr>
+          <td><strong>{{ c.name }}</strong><br><small class="muted">{{ c.description }}</small></td>
+          <td>{{ c.doc_count }}</td>
+          <td>
+            <form method="post" action="/collections/{{ c.id }}/update" class="inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf }}">
+              <input type="hidden" name="description" value="{{ c.description }}">
+              <label class="check"><input type="checkbox" name="is_public" value="1" {% if c.is_public %}checked{% endif %} onchange="this.form.submit()"> everyone</label>
+            </form>
+            {% if not c.is_public %}<small class="muted">granted users</small>{% endif %}
+          </td>
+          <td>
+            {% if not c.doc_count %}
+            <form method="post" action="/collections/{{ c.id }}/delete" class="inline" data-confirm="Delete collection {{ c.name }}?">
+              <input type="hidden" name="csrf_token" value="{{ csrf }}">
+              <button class="btn btn-ghost btn-sm" type="submit">Delete</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <form method="post" action="/collections" class="row-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <input name="name" placeholder="New collection name" required maxlength="128">
+      <input name="description" placeholder="Description (optional)" maxlength="512">
+      <label class="check"><input type="checkbox" name="is_public" value="1"> everyone</label>
+      <button class="btn btn-secondary btn-sm" type="submit">Add</button>
+    </form>
+  </section>
+</div>
+
+<section class="card">
+  <h2>Library</h2>
+  <div id="documents-table" data-refresh="/documents/table">
+    {% include "_documents_table.html" %}
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="/static/documents.js"></script>{% endblock %}

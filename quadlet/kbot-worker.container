@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
+# Ingestion worker: parse/OCR -> chunk -> embed -> index. Same image as the app.
+
+[Unit]
+Description=Knowledge Bot ingestion worker
+After=kbot-db.service kbot-ollama.service kbot-app.service
+Wants=kbot-db.service kbot-ollama.service
+
+[Container]
+ContainerName=kbot-worker
+Pod=kbot.pod
+Image=localhost/kbot-app:latest
+Exec=worker
+Volume=kbot-docs.volume:/data/docs
+Secret=kbot-db-password
+Environment=KBOT_DB_PASSWORD_FILE=/run/secrets/kbot-db-password
+Environment=KBOT_EMBED_MODEL=bge-m3
+Environment=KBOT_OCR_LANGS=eng
+Environment=OMP_NUM_THREADS=8
+Label=io.kbot.project=knowledgebot
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=300
+TimeoutStopSec=120
+
+[Install]
+WantedBy=default.target

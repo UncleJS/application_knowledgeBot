@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Users · Knowledge Bot{% endblock %}
+{% block content %}
+<h1>Users</h1>
+
+<section class="card">
+  <h2>Add user</h2>
+  <form method="post" action="/users" class="row-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <input name="username" placeholder="Username" required pattern="[A-Za-z0-9._\-]{3,64}" autocomplete="off">
+    <input name="password" type="password" placeholder="Password (min. 10)" minlength="10" required autocomplete="new-password">
+    <select name="role"><option value="user">user</option><option value="admin">admin</option></select>
+    <button class="btn btn-primary btn-sm" type="submit">Create</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>All users</h2>
+  <p class="muted small">Admins see every collection. Users see collections marked “everyone” plus the ones ticked here.</p>
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>User</th><th>Role / status</th><th>Private collections</th><th>Created</th><th>Last sign-in</th><th></th></tr></thead>
+    <tbody>
+    {% for u in users %}
+      <tr>
+        <td><strong>{{ u.username }}</strong>{% if u.id == user.id %} <small class="muted">(you)</small>{% endif %}</td>
+        <td>
+          <form method="post" action="/users/{{ u.id }}/update" class="stack-sm">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}">
+            <select name="role">
+              <option value="user" {% if u.role == 'user' %}selected{% endif %}>user</option>
+              <option value="admin" {% if u.role == 'admin' %}selected{% endif %}>admin</option>
+            </select>
+            <label class="check"><input type="checkbox" name="is_active" value="1" {% if u.is_active %}checked{% endif %}> active</label>
+            <input name="new_password" type="password" placeholder="Reset password" minlength="10" autocomplete="new-password">
+            <button class="btn btn-secondary btn-sm" type="submit">Save</button>
+          </form>
+        </td>
+        <td>
+          {% if u.role == 'admin' %}<small class="muted">all (admin)</small>{% else %}
+          <form method="post" action="/users/{{ u.id }}/access" class="stack-sm">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}">
+            {% for c in collections if not c.is_public %}
+              <label class="check"><input type="checkbox" name="collection_ids" value="{{ c.id }}" {% if c.id in u.collections %}checked{% endif %}> {{ c.name }}</label>
+            {% else %}
+              <small class="muted">No private collections.</small>
+            {% endfor %}
+            {% if collections | rejectattr('is_public') | list %}<button class="btn btn-secondary btn-sm" type="submit">Save access</button>{% endif %}
+          </form>
+          {% endif %}
+        </td>
+        <td><time class="ts" datetime="{{ u.created_UTC | utc }}">{{ u.created_UTC | utc }}</time></td>
+        <td>{% if u.last_login_UTC %}<time class="ts" datetime="{{ u.last_login_UTC | utc }}">{{ u.last_login_UTC | utc }}</time>{% else %}—{% endif %}</td>
+        <td>
+          {% if u.id != user.id %}
+          <form method="post" action="/users/{{ u.id }}/delete" class="inline" data-confirm="Delete user {{ u.username }} and their conversations?">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}">
+            <button class="btn btn-danger btn-sm" type="submit">Delete</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endblock %}

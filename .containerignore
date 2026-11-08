@@ -1,0 +1,7 @@
+.git
+.state
+quadlet
+scripts
+**/__pycache__
+*.pyc
+.pytest_cache

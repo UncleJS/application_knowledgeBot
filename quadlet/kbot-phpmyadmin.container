@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
+# phpMyAdmin, published on 127.0.0.1:10011 only (see kbot.pod). Log in with a MariaDB account.
+
+[Unit]
+Description=Knowledge Bot phpMyAdmin
+After=kbot-db.service
+Wants=kbot-db.service
+
+[Container]
+ContainerName=kbot-phpmyadmin
+Pod=kbot.pod
+Image=docker.io/library/phpmyadmin:5.2
+Environment=PMA_HOST=127.0.0.1
+Environment=PMA_PORT=3306
+Environment=UPLOAD_LIMIT=64M
+Label=io.kbot.project=knowledgebot
+
+[Service]
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

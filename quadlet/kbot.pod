@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 UncleJS
+# Knowledge Bot pod. Only the app (10010) and phpMyAdmin (localhost:10011) are published.
+# MariaDB (3306) and Ollama (11434) are reachable only inside the pod on 127.0.0.1.
+
+[Unit]
+Description=Knowledge Bot pod
+
+[Pod]
+PodName=kbot
+PublishPort=10010:10010
+PublishPort=127.0.0.1:10011:80
+PublishPort=[::1]:10011:80
+Label=io.kbot.project=knowledgebot
+
+[Install]
+WantedBy=default.target

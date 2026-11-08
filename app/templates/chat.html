@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Chat · Knowledge Bot{% endblock %}
+{% block main_class %}chat-layout{% endblock %}
+{% block content %}
+<aside class="conv-list">
+  <button class="btn btn-primary btn-block" id="new-chat" type="button">+ New chat</button>
+  <ul id="conversations" class="conv-items" aria-label="Conversations"></ul>
+</aside>
+
+<section class="chat-main">
+  <div id="messages" class="messages" aria-live="polite">
+    <div class="empty-state" id="empty-state">
+      <h2>Ask about your documents</h2>
+      <p class="muted">Answers come only from the indexed documents, with numbered citations you can open.</p>
+    </div>
+  </div>
+  <form id="chat-form" class="composer" autocomplete="off">
+    <textarea id="question" rows="2" maxlength="4000" placeholder="Ask a question… (Enter to send, Shift+Enter for a new line)" required></textarea>
+    <button class="btn btn-primary" id="send" type="submit">Send</button>
+  </form>
+</section>
+
+<aside class="sources-panel" id="sources-panel" aria-label="Sources">
+  <h3>Sources</h3>
+  <p class="muted small" id="sources-empty">Sources for the selected answer appear here.</p>
+  <ol id="sources" class="sources"></ol>
+</aside>
+{% endblock %}
+{% block scripts %}<script src="/static/chat.js"></script>{% endblock %}

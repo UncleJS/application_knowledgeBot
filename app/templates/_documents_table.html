@@ -1,0 +1,38 @@
+{% if documents %}
+<div class="table-wrap">
+<table class="table" data-busy="{{ 1 if documents | selectattr('status', 'in', ['queued', 'processing']) | list else 0 }}">
+  <thead>
+    <tr><th>File</th><th>Collection</th><th>Status</th><th>Pages</th><th>Chunks</th><th>Size</th><th>Uploaded</th><th>Indexed</th><th></th></tr>
+  </thead>
+  <tbody>
+  {% for d in documents %}
+    <tr>
+      <td><a href="/documents/{{ d.id }}/file" target="_blank" rel="noopener">{{ d.filename }}</a>
+        {% if d.uploader %}<br><small class="muted">by {{ d.uploader }}</small>{% endif %}</td>
+      <td>{{ d.collection }}</td>
+      <td><span class="badge badge-{{ d.status }}">{{ d.status }}</span>
+        {% if d.status == 'processing' and d.progress %}<br><small class="muted">{{ d.progress }}</small>{% endif %}
+        {% if d.error %}<br><small class="err-text" title="{{ d.error }}">{{ d.error[:120] }}</small>{% endif %}</td>
+      <td>{{ d.pages or '—' }}</td>
+      <td>{{ d.chunk_count }}</td>
+      <td>{{ d.size_bytes | size }}</td>
+      <td><time class="ts" datetime="{{ d.uploaded_UTC | utc }}">{{ d.uploaded_UTC | utc }}</time></td>
+      <td>{% if d.indexed_UTC %}<time class="ts" datetime="{{ d.indexed_UTC | utc }}">{{ d.indexed_UTC | utc }}</time>{% else %}—{% endif %}</td>
+      <td class="actions">
+        <form method="post" action="/documents/{{ d.id }}/reindex" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <button class="btn btn-ghost btn-sm" type="submit" {% if d.status in ['queued', 'processing'] %}disabled{% endif %}>Re-index</button>
+        </form>
+        <form method="post" action="/documents/{{ d.id }}/delete" class="inline" data-confirm="Delete {{ d.filename }} and its index?">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <button class="btn btn-danger btn-sm" type="submit">Delete</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="muted">No documents yet. Upload some above.</p>
+{% endif %}
