@@ -3,7 +3,7 @@
 #
 # One image for both the web app (CMD app) and the ingestion worker (CMD worker).
 
-FROM docker.io/library/python:3.12-slim-bookworm
+FROM docker.io/library/python:3.12-slim-bookworm AS base
 
 # Label first so every intermediate layer image carries it (lets uninstall.sh find them).
 LABEL io.kbot.project="knowledgebot" \
@@ -28,12 +28,15 @@ RUN apt-get update \
 RUN pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
 
 WORKDIR /app
-COPY requirements.txt ./
-RUN pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
+# requirements.lock (from scripts/lock.sh) gives reproducible builds; fall back to requirements.txt.
+COPY requirements.tx[t] requirements.loc[k] ./
+RUN if [ -f requirements.lock ]; then REQ=requirements.lock; else REQ=requirements.txt; fi \
+ && pip install --extra-index-url https://download.pytorch.org/whl/cpu -r "$REQ"
 
-# Bake the document-layout models and chunker tokenizer into the image (no runtime downloads).
+# Bake the document-layout models, chunker tokenizer and reranker into the image (no runtime downloads).
 RUN docling-tools models download layout tableformer -o "$DOCLING_ARTIFACTS_PATH" \
- && python -c "from transformers import AutoTokenizer; AutoTokenizer.from_pretrained('sentence-transformers/all-MiniLM-L6-v2')" \
+ && python -c "from transformers import AutoTokenizer; AutoTokenizer.from_pretrained('BAAI/bge-m3')" \
+ && python -c "from huggingface_hub import snapshot_download; snapshot_download('BAAI/bge-reranker-v2-m3', allow_patterns=['*.json','*.txt','*.model','*.safetensors','tokenizer*','sentencepiece*'])" \
  && chmod -R a+rX /opt/hf "$DOCLING_ARTIFACTS_PATH"
 
 ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
@@ -44,10 +47,21 @@ RUN useradd --uid 1000 --create-home --shell /usr/sbin/nologin kbot \
 COPY pyproject.toml alembic.ini entrypoint.sh ./
 COPY migrations ./migrations
 COPY app ./app
-COPY tests ./tests
 RUN chmod +x /app/entrypoint.sh
 
-USER kbot
 EXPOSE 10010
 ENTRYPOINT ["/app/entrypoint.sh"]
 CMD ["app"]
+
+# ---------------------------------------------------------------- test target
+# scripts/build.sh builds this with --target test (tag localhost/kbot-app:test):
+# adds pytest, tests/ and eval/. It is never the shipped image.
+FROM base AS test
+RUN pip install "pytest>=8.3"
+COPY tests ./tests
+COPY eval ./eval
+USER kbot
+
+# ---------------------------------------------------------------- runtime (default, last stage)
+FROM base AS runtime
+USER kbot

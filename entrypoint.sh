@@ -13,6 +13,8 @@ case "${1:-app}" in
     shift; exec python -m pytest -m "not integration" "$@" ;;
   test-integration)
     shift; exec python -m pytest -m integration "$@" ;;
+  eval)
+    shift; exec python -m eval.run "$@" ;;
   *)
     exec "$@" ;;
 esac

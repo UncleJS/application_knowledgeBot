@@ -26,6 +26,7 @@ fi
 
 info "Creating Podman secrets (existing ones are kept)"
 NEW_ADMIN_PW=""
+NEW_DB_SECRET=0
 for s in "${SECRETS[@]}"; do
   if podman secret exists "$s"; then
     echo "  kept    $s"
@@ -35,7 +36,21 @@ for s in "${SECRETS[@]}"; do
   printf '%s' "$value" | podman secret create --label "$PROJECT_LABEL" "$s" - >/dev/null
   echo "  created $s"
   [[ "$s" == kbot-admin-password ]] && NEW_ADMIN_PW="$value"
+  if [[ "$s" == kbot-db-password || "$s" == kbot-db-root-password ]]; then
+    NEW_DB_SECRET=1
+    # Mark the resync as pending right away: if the pull or resync below fails (or the script is
+    # interrupted), the next run still resyncs even though the secret now exists.
+    if podman volume exists kbot-db-data; then
+      mkdir -p "$STATE_DIR"; touch "$STATE_DIR/resync-pending"
+    fi
+  fi
+  true
 done
+
+if { (( NEW_DB_SECRET )) || [[ -f "$STATE_DIR/resync-pending" ]]; } && podman volume exists kbot-db-data; then
+  image_exists "$DB_IMAGE" || { podman pull "$DB_IMAGE"; mkdir -p "$STATE_DIR"; touch "$PULLED_LIST"; grep -qxF "$DB_IMAGE" "$PULLED_LIST" || echo "$DB_IMAGE" >> "$PULLED_LIST"; }
+  resync_db_passwords
+fi
 
 info "Pulling third-party images (recording the ones this repo pulls)"
 mkdir -p "$STATE_DIR"
@@ -63,6 +78,10 @@ echo
 info "Installed at $(ts). Next: scripts/start.sh"
 if [[ -n "$NEW_ADMIN_PW" ]]; then
   echo
+  if podman volume exists kbot-db-data && (( NEW_DB_SECRET )); then
+    warn "An existing database volume was kept: the admin password below only applies to a FRESH database."
+    warn "Existing users keep their passwords (reset via the app, or purge with uninstall.sh --purge)."
+  fi
   echo "  First admin login:  user 'admin'  password '$NEW_ADMIN_PW'"
   echo "  (shown once; change it under Account after signing in. To read it again:"
   echo "   podman secret inspect --showsecret --format '{{.SecretData}}' kbot-admin-password)"

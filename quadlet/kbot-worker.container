@@ -19,6 +19,9 @@ Environment=KBOT_EMBED_MODEL=bge-m3
 Environment=KBOT_OCR_LANGS=eng
 Environment=OMP_NUM_THREADS=8
 Label=io.kbot.project=knowledgebot
+# Give the worker time to stop its parse child and re-queue the job before SIGKILL
+# (keep TimeoutStopSec below above this).
+StopTimeout=110
 
 [Service]
 Restart=on-failure

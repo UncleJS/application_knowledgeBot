@@ -8,7 +8,7 @@ Description=Knowledge Bot Ollama (LLM + embeddings)
 [Container]
 ContainerName=kbot-ollama
 Pod=kbot.pod
-Image=docker.io/ollama/ollama:0.40.14
+Image=docker.io/ollama/ollama:0.40.24
 Volume=kbot-ollama-models.volume:/root/.ollama
 AddDevice=/dev/dri
 GroupAdd=keep-groups

@@ -14,9 +14,16 @@ pytestmark = pytest.mark.integration
 def test_healthz():
     r = httpx.get(f"{BASE}/healthz", timeout=10)
     assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["db"] == "ok"
-    assert isinstance(body["ollama"], dict)
+    # Anonymous callers only learn whether the app is healthy (details are admin-only).
+    assert r.json() == {"ok": True}
+    assert "default-src 'self'" in r.headers["content-security-policy"]
+    assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_oversized_anonymous_post_rejected():
+    r = httpx.post(f"{BASE}/login", content=b"x" * (65 * 1024),
+                   headers={"Content-Type": "application/x-www-form-urlencoded"}, timeout=10)
+    assert r.status_code == 413
 
 
 def test_login_page_and_redirect():
