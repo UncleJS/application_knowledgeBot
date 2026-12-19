@@ -4,9 +4,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any
+
+import anyio
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -14,8 +17,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app import auth, db
-from app.config import get_settings
-from app.rag import llm, prompt, retrieve
+from app.rag import llm, pipeline, prompt, retrieve, runtime
 from app.web import render
 
 router = APIRouter()
@@ -69,8 +71,9 @@ async def delete_conversation(conv_id: int, user=Depends(auth.csrf_user)):
     return {"ok": True}
 
 
-def _prepare(user: dict, body: ChatIn) -> tuple[int, list[dict[str, str]]]:
-    """Create/validate the conversation, load recent history and store the user's message."""
+def _prepare(user: dict, body: ChatIn) -> tuple[int, int, list[dict[str, str]]]:
+    """Create/validate the conversation, load recent history and store the user's message.
+    Returns (conversation id, user message id, history)."""
     now = db.utcnow()
     if body.conversation_id:
         if not _own_conversation(body.conversation_id, user["id"]):
@@ -83,9 +86,15 @@ def _prepare(user: dict, body: ChatIn) -> tuple[int, list[dict[str, str]]]:
     history = db.fetch_all("SELECT role, content FROM (SELECT id, role, content FROM messages "
                            "WHERE conversation_id = :c ORDER BY id DESC LIMIT 6) t ORDER BY id",
                            c=conv_id)
-    db.execute("INSERT INTO messages (conversation_id, role, content, created_UTC) "
-               "VALUES (:c, 'user', :m, :n)", c=conv_id, m=body.message, n=now)
-    return conv_id, history
+    umid = db.execute("INSERT INTO messages (conversation_id, role, content, created_UTC) "
+                      "VALUES (:c, 'user', :m, :n)", c=conv_id, m=body.message, n=now)
+    return conv_id, umid, history
+
+
+def _discard_question(conv_id: int, message_id: int) -> None:
+    """Remove a stored user message that will get no answer (keeps history as Q/A pairs)."""
+    db.execute("DELETE FROM messages WHERE id = :m AND conversation_id = :c AND role = 'user'",
+               m=message_id, c=conv_id)
 
 
 def _save_answer(conv_id: int, content: str, sources: list[dict]) -> int:
@@ -97,28 +106,49 @@ def _save_answer(conv_id: int, content: str, sources: list[dict]) -> int:
     return mid
 
 
+INTERRUPTED = "*(answer interrupted)*"
+NO_ANSWER = "*(no answer: an error occurred)*"
+GENERIC_ERROR = "The answer could not be generated. Please try again."
+
+
+def _interrupted(answer: str) -> str:
+    return f"{answer}\n\n{INTERRUPTED}" if answer else INTERRUPTED
+
+
+async def _save_shielded(conv_id: int, content: str, sources: list[dict]) -> int | None:
+    """Save an assistant message even while the surrounding task is being cancelled.
+    Returns the message id, or None if saving failed (logged)."""
+    try:
+        with anyio.CancelScope(shield=True):
+            return await run_in_threadpool(_save_answer, conv_id, content, sources)
+    except Exception:  # noqa: BLE001
+        log.exception("could not save the assistant message (conversation %s)", conv_id)
+        return None
+
+
 @router.post("/api/chat")
 async def chat(body: ChatIn, user=Depends(auth.csrf_user)):
-    conv_id, history = await run_in_threadpool(_prepare, user, body)
-    s = get_settings()
-    model = await run_in_threadpool(db.get_setting, "llm_model", s.llm_model)
-    top_k = int(await run_in_threadpool(db.get_setting, "top_k", "6"))
-    temperature = float(await run_in_threadpool(db.get_setting, "temperature", "0.2"))
-    extra = await run_in_threadpool(db.get_setting, "extra_instructions", "")
+    cfg = await run_in_threadpool(runtime.load)
+    if cfg.embed_switching:  # nothing is stored for a question that cannot be answered now
+        return JSONResponse({"error": str(runtime.EmbedSwitchInProgress())}, status_code=503)
+    conv_id, user_mid, history = await run_in_threadpool(_prepare, user, body)
     coll_ids = await run_in_threadpool(retrieve.allowed_collection_ids, user)
 
     async def stream():
-        answer, sources = "", []
-        yield _sse("conversation", {"id": conv_id})
+        answer, sources, saved = "", [], False
         try:
-            query = body.message
+            yield _sse("conversation", {"id": conv_id})
             if history:
                 yield _sse("status", {"text": "Understanding the question…"})
-                condensed = await llm.chat_once(model, prompt.condense_messages(history, body.message))
-                query = condensed.splitlines()[0].strip() if condensed.strip() else body.message
+            query = await pipeline.condense(cfg, history, body.message)
             yield _sse("status", {"text": "Searching the documents…"})
-            vec = (await llm.aembed([query]))[0]
-            chunks = await run_in_threadpool(retrieve.search, vec, query, coll_ids, top_k)
+            cands = await pipeline.candidates(cfg, query, coll_ids)
+            if cfg.rerank_enabled and cands:
+                yield _sse("status", {"text": "Ranking passages…"})
+            chunks = await pipeline.rank(cfg, query, cands)
+            # Only the passages that fit the context budget are sent, numbered and listed.
+            msgs, chunks = prompt.build_prompt(body.message, chunks, history,
+                                               cfg.extra_instructions, cfg.num_ctx)
             sources = prompt.sources_payload(chunks)
             yield _sse("sources", sources)
             if not chunks:
@@ -126,20 +156,46 @@ async def chat(body: ChatIn, user=Depends(auth.csrf_user)):
                 yield _sse("token", {"t": answer})
             else:
                 yield _sse("status", {"text": "Writing the answer…"})
-                msgs = prompt.build_messages(body.message, chunks, history, extra)
-                async for piece in llm.chat_stream(model, msgs, temperature):
+                async for piece in llm.chat_stream(cfg.llm_model, msgs, cfg.temperature,
+                                                   cfg.num_ctx):
                     answer += piece
                     yield _sse("token", {"t": piece})
                 sources = prompt.cited_sources(answer, sources)
                 yield _sse("sources", sources)
-            mid = await run_in_threadpool(_save_answer, conv_id, answer, sources)
+            # Mark saved BEFORE awaiting, and shield the save: a disconnect arriving now cannot
+            # make the cancel handler below insert a second copy.
+            saved = True
+            mid = await _save_shielded(conv_id, answer, sources)
+            if mid is None:
+                yield _sse("error", {"error": GENERIC_ERROR})
+                return
             yield _sse("done", {"message_id": mid})
-        except Exception as exc:  # noqa: BLE001
-            log.exception("chat failed")
-            if answer:
-                await run_in_threadpool(_save_answer, conv_id, answer + "\n\n*(answer interrupted)*",
-                                        sources)
-            yield _sse("error", {"error": f"{exc.__class__.__name__}: {exc}"[:500]})
+        except (asyncio.CancelledError, GeneratorExit):
+            # The client went away: the disconnect cancels this task, or the generator is
+            # closed at a yield. Keep what was written so the history stays user/assistant
+            # pairs, then let the cancellation through.
+            if not saved:
+                saved = True
+                await _save_shielded(conv_id, _interrupted(answer), sources)
+            raise
+        except runtime.EmbedSwitchInProgress as exc:
+            # A switch started after the check above: no answer, so drop the stored question.
+            if not saved:
+                saved = True
+                try:
+                    with anyio.CancelScope(shield=True):
+                        await run_in_threadpool(_discard_question, conv_id, user_mid)
+                except Exception:  # noqa: BLE001
+                    log.exception("could not remove the unanswered message (conversation %s)",
+                                  conv_id)
+            yield _sse("error", {"error": str(exc)})
+        except Exception:  # noqa: BLE001
+            log.exception("chat failed (conversation %s)", conv_id)
+            if not saved:
+                saved = True
+                content = _interrupted(answer) if answer else NO_ANSWER
+                await _save_shielded(conv_id, content, sources)
+            yield _sse("error", {"error": GENERIC_ERROR})
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

@@ -35,28 +35,31 @@ systemctl --user stop "${SERVICES[@]}" "$POD_SERVICE" 2>/dev/null || true
 for v in "${VOLUMES[@]}"; do systemctl --user stop "$v-volume.service" 2>/dev/null || true; done
 
 info "Removing containers and pod"
-for c in "${CONTAINERS[@]}" kbot-test; do podman rm -f --ignore "$c" >/dev/null; done
+for c in "${CONTAINERS[@]}" "${THROWAWAY_CONTAINERS[@]}"; do podman rm -f --ignore "$c" >/dev/null; done
 podman ps -a -q --filter "label=$PROJECT_LABEL" | xargs -r podman rm -f >/dev/null
 podman pod rm -f --ignore "$POD_NAME" >/dev/null
 
 info "Removing images"
-podman rmi -f --ignore "$APP_IMAGE" >/dev/null || true
+podman rmi -f --ignore "$APP_IMAGE" "$TEST_IMAGE" >/dev/null || true
 # Intermediate/dangling layers of our builds carry the project label (set in the Containerfile).
 podman images -a -q --filter "label=$PROJECT_LABEL" | sort -u | xargs -r podman rmi -f >/dev/null 2>&1 || true
 podman image prune -f --filter "label=$PROJECT_LABEL" >/dev/null || true
 
+KEPT_IN_USE=()   # pulled images we could not remove because something else still uses them
 if [[ -f "$PULLED_LIST" ]]; then
   while IFS= read -r img; do
     [[ -z "$img" ]] && continue
     image_exists "$img" || continue
     if [[ -n "$(podman ps -a -q --filter "ancestor=$img")" ]]; then
       warn "kept $img: another container still uses it"
+      KEPT_IN_USE+=("$img")
       continue
     fi
     if podman rmi "$img" >/dev/null 2>&1; then
       echo "  removed $img"
     else
       warn "kept $img: it is in use (e.g. as a base image of another image)"
+      KEPT_IN_USE+=("$img")
     fi
   done < "$PULLED_LIST"
 fi
@@ -88,11 +91,24 @@ else
   echo "  kept Quadlet units in $QUADLET_DIR (use --remove-quadlets to delete them)"
 fi
 
-rm -rf "$STATE_DIR"
-
 # ---------------------------------------------------------------- leftover check
 info "Checking for leftovers"
 LEFT=()
+is_kept() { local k; for k in "${KEPT_IN_USE[@]}"; do [[ "$k" == "$1" ]] && return 0; done; return 1; }
+if [[ -f "$PULLED_LIST" ]]; then
+  while IFS= read -r img; do
+    [[ -z "$img" ]] && continue
+    image_exists "$img" || continue
+    is_kept "$img" && continue
+    if [[ -n "$(podman ps -a -q --filter "ancestor=$img")" ]]; then
+      KEPT_IN_USE+=("$img")
+    else
+      LEFT+=("pulled image: $img")
+    fi
+  done < "$PULLED_LIST"
+fi
+# Images kept because other containers/images use them are reported, not counted as leftovers.
+for img in "${KEPT_IN_USE[@]}"; do echo "  kept (in use): $img"; done
 add() { [[ -n "$2" ]] && LEFT+=("$1: $(echo "$2" | tr '\n' ' ')"); return 0; }
 add "containers" "$(podman ps -a --format '{{.Names}}' | grep -E "^${PREFIX}-" || true)"
 add "containers (label)" "$(podman ps -a -q --filter "label=$PROJECT_LABEL")"
@@ -111,6 +127,16 @@ fi
 if (( ${#LEFT[@]} )); then
   warn "leftovers found:"
   printf '  - %s\n' "${LEFT[@]}" >&2
+  echo "  (state kept in $STATE_DIR so a re-run can retry)" >&2
   exit 1
 fi
-info "Clean: nothing from kbot remains (checked at $(ts))"
+rm -rf "$STATE_DIR"
+if (( ${#KEPT_IN_USE[@]} )); then
+  # Remember the pulled images we had to keep, so a later uninstall still removes them once
+  # nothing uses them any more. Only this list stays; everything else in .state is gone.
+  mkdir -p "$STATE_DIR"
+  printf '%s\n' "${KEPT_IN_USE[@]}" | sort -u > "$PULLED_LIST"
+  info "Clean apart from pulled images still in use (listed in $PULLED_LIST; checked at $(ts))"
+else
+  info "Clean: nothing from kbot remains (checked at $(ts))"
+fi

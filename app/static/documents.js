@@ -25,6 +25,12 @@
     });
   }
 
+  // Checkboxes that save their form on change (no inline handlers: the CSP forbids them).
+  document.addEventListener("change", function (e) {
+    var el = e.target;
+    if (el && el.hasAttribute && el.hasAttribute("data-autosubmit") && el.form) el.form.submit();
+  });
+
   var box = document.getElementById("documents-table");
   function busy() {
     var t = box && box.querySelector("table[data-busy]");

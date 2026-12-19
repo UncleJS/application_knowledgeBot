@@ -17,6 +17,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from app import auth, db
+from app.config import get_settings
+from app.middleware import BodySizeLimitMiddleware, SecurityHeadersMiddleware, default_limit_for
 from app.rag import llm
 from app.routes import admin, auth as auth_routes, chat, documents
 from app.web import redirect, render
@@ -28,6 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _startup() -> None:
+    get_settings().require_session_key()  # fail closed without the session secret
     db.wait_for_db()
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "migrations"))
@@ -50,13 +53,10 @@ app.include_router(documents.router)
 app.include_router(admin.router)
 
 
-@app.middleware("http")
-async def security_headers(request: Request, call_next):
-    response = await call_next(request)
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
-    response.headers.setdefault("Referrer-Policy", "same-origin")
-    return response
+# Pure ASGI middleware (keeps SSE streaming intact). The last one added runs outermost.
+app.add_middleware(BodySizeLimitMiddleware,
+                   limit_for=default_limit_for(lambda: get_settings().max_upload_mb))
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 def _wants_json(request: Request) -> bool:
@@ -78,7 +78,8 @@ async def _forbidden(request: Request, exc: auth.Forbidden):
 
 
 @app.get("/healthz")
-async def healthz():
+async def healthz(request: Request):
+    """Anonymous callers (health checks) get only {"ok": bool}; logged-in admins get details."""
     out: dict = {"status": "ok"}
     try:
         await run_in_threadpool(db.fetch_one, "SELECT 1 AS ok")
@@ -89,4 +90,11 @@ async def healthz():
         out["ollama"] = await llm.health()
     except Exception as exc:  # noqa: BLE001
         out["ollama"], out["status"] = f"error: {exc.__class__.__name__}", "degraded"
-    return JSONResponse(out, status_code=200 if out["status"] == "ok" else 503)
+    code = 200 if out["status"] == "ok" else 503
+    try:
+        user = await run_in_threadpool(auth.optional_user, request)
+    except Exception:  # noqa: BLE001 - DB down: treat as anonymous
+        user = None
+    if not user or user["role"] != "admin":
+        return JSONResponse({"ok": code == 200}, status_code=code)
+    return JSONResponse(out, status_code=code)

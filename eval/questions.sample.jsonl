@@ -1,0 +1,5 @@
+{"question": "What is the notice period for terminating the agreement?", "expected_filename": "service-agreement.pdf", "expected_pages": [4], "key_facts": ["30 days", "written notice"]}
+{"question": "Who must approve expenses above the limit?", "expected_filename": "expense-policy.docx", "key_facts": ["line manager", "finance department"]}
+{"question": "What were total revenues in the last fiscal year?", "expected_filename": "annual-report.pdf", "expected_pages": [12, 13], "key_facts": ["total revenue figure", "fiscal year"]}
+{"question": "How often must backups be tested?", "expected_filename": "it-security-handbook.pdf", "expected_pages": [7], "key_facts": ["quarterly", "restore test"]}
+{"question": "Which file formats can be uploaded?", "expected_filename": "user-guide.md", "key_facts": ["PDF", "Word", "images"]}

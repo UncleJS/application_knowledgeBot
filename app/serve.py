@@ -11,6 +11,8 @@ import socket
 
 import uvicorn
 
+from app.config import get_settings
+
 
 def dual_stack_socket(port: int) -> socket.socket:
     try:
@@ -27,10 +29,24 @@ def dual_stack_socket(port: int) -> socket.socket:
     return sock
 
 
+def proxy_options(trusted: tuple[str, ...]) -> dict:
+    """uvicorn options for X-Forwarded-* handling.
+
+    Only peers listed in KBOT_TRUSTED_PROXIES may set the client address via X-Forwarded-For;
+    with none listed the headers are ignored, so clients can't spoof their IP (which would
+    defeat the per-IP login rate limit).
+    """
+    if not trusted:
+        return {"proxy_headers": False}
+    return {"proxy_headers": True, "forwarded_allow_ips": ",".join(trusted)}
+
+
 def main() -> None:
+    settings = get_settings()
+    settings.require_session_key()  # fail fast, before binding the port
     sock = dual_stack_socket(int(os.environ.get("KBOT_PORT", "10010")))
-    config = uvicorn.Config("app.main:app", fd=sock.fileno(), proxy_headers=True,
-                            forwarded_allow_ips="*")
+    config = uvicorn.Config("app.main:app", fd=sock.fileno(),
+                            **proxy_options(settings.trusted_proxies))
     uvicorn.Server(config).run()
 
 

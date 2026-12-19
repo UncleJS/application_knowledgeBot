@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -42,23 +43,81 @@ def format_context(chunks: list[dict[str, Any]]) -> str:
     return "\n\n".join(parts)
 
 
-def build_messages(question: str, chunks: list[dict[str, Any]], history: list[dict[str, str]],
-                   extra_instructions: str = "") -> list[dict[str, str]]:
+# ---------------------------------------------------------------- token budget
+ANSWER_RESERVE = 1024     # tokens kept free for the model's answer
+MESSAGE_OVERHEAD = 8      # chat-template tokens per message (role markers etc.)
+CHARS_PER_TOKEN = 3.5     # conservative for mixed prose; swap estimate_tokens for a tokenizer
+DEFAULT_NUM_CTX = 16384
+
+_OLD_CITE_RE = re.compile(r"[ \t]?\[\d+(?:\s*,\s*\d+)*\]")
+
+
+def estimate_tokens(text: str) -> int:
+    return math.ceil(len(text) / CHARS_PER_TOKEN)
+
+
+def strip_citations(text: str) -> str:
+    """Remove [n] / [n, m] markers: in history they point at passages the model can't see."""
+    return _OLD_CITE_RE.sub("", text)
+
+
+def _system_prompt(extra_instructions: str) -> str:
     system = SYSTEM_PROMPT
     if extra_instructions.strip():
         system += "\n\nAdditional instructions from the administrator:\n" + extra_instructions.strip()
-    msgs: list[dict[str, str]] = [{"role": "system", "content": system}]
-    for h in history[-4:]:
-        msgs.append({"role": h["role"], "content": h["content"][:2000]})
-    msgs.append({
-        "role": "user",
-        "content": f"Context passages:\n\n{format_context(chunks)}\n\n---\nQuestion: {question}",
-    })
-    return msgs
+    return system
+
+
+def _user_turn(question: str, chunks: list[dict[str, Any]]) -> str:
+    return f"Context passages:\n\n{format_context(chunks)}\n\n---\nQuestion: {question}"
+
+
+def _msgs_tokens(msgs: list[dict[str, str]], estimate) -> int:
+    return sum(estimate(m["content"]) + MESSAGE_OVERHEAD for m in msgs)
+
+
+def build_prompt(question: str, chunks: list[dict[str, Any]], history: list[dict[str, str]],
+                 extra_instructions: str = "", num_ctx: int = DEFAULT_NUM_CTX,
+                 estimate=estimate_tokens) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    """Build the chat messages so they fit in `num_ctx` minus ANSWER_RESERVE.
+
+    The system prompt and the question are always sent. When over budget, the oldest history
+    turns go first, then the lowest-ranked passages (chunks are best first). The last remaining
+    passage is truncated rather than dropped. Returns (messages, passages actually sent): number
+    sources from the second value so [n] in the answer matches what the model saw.
+    """
+    budget = max(num_ctx - ANSWER_RESERVE, 256)
+    system = {"role": "system", "content": _system_prompt(extra_instructions)}
+    hist = [{"role": h["role"], "content": strip_citations(h["content"])[:2000]}
+            for h in history[-4:]]
+    used = list(chunks)
+
+    def assemble() -> list[dict[str, str]]:
+        return [system, *hist, {"role": "user", "content": _user_turn(question, used)}]
+
+    msgs = assemble()
+    while _msgs_tokens(msgs, estimate) > budget and hist:
+        hist.pop(0)
+        msgs = assemble()
+    while _msgs_tokens(msgs, estimate) > budget and len(used) > 1:
+        used.pop()
+        msgs = assemble()
+    over = _msgs_tokens(msgs, estimate) - budget
+    if over > 0 and used:
+        c = used[0]
+        keep = max(len(c["text"]) - math.ceil(over * CHARS_PER_TOKEN) - 16, 200)
+        used[0] = {**c, "text": c["text"][:keep].rstrip() + " …"}
+        msgs = assemble()
+    return msgs, used
+
+
+def build_messages(question: str, chunks: list[dict[str, Any]], history: list[dict[str, str]],
+                   extra_instructions: str = "", num_ctx: int = DEFAULT_NUM_CTX) -> list[dict[str, str]]:
+    return build_prompt(question, chunks, history, extra_instructions, num_ctx)[0]
 
 
 def condense_messages(history: list[dict[str, str]], question: str) -> list[dict[str, str]]:
-    convo = "\n".join(f"{h['role']}: {h['content'][:800]}" for h in history[-6:])
+    convo = "\n".join(f"{h['role']}: {strip_citations(h['content'])[:800]}" for h in history[-6:])
     return [
         {"role": "system", "content": CONDENSE_PROMPT},
         {"role": "user", "content": f"Conversation:\n{convo}\n\nLatest message: {question}"},

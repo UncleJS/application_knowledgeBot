@@ -7,7 +7,7 @@ Description=Knowledge Bot MariaDB (LTS)
 [Container]
 ContainerName=kbot-db
 Pod=kbot.pod
-Image=docker.io/library/mariadb:12.3
+Image=docker.io/library/mariadb:12.3.4
 Volume=kbot-db-data.volume:/var/lib/mysql
 Secret=kbot-db-root-password
 Secret=kbot-db-password

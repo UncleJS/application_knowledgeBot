@@ -6,19 +6,25 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 usage() {
   cat <<USAGE
-Usage: scripts/start.sh [--no-pull] [-h|--help]
+Usage: scripts/start.sh [--no-pull] [--models "a b"] [--model x] [-h|--help]
 
 Start the kbot pod (all services), make sure the models are pulled, and print the URLs.
-  --no-pull   don't check/pull the Ollama models ($LLM_MODEL, $EMBED_MODEL)
+  --no-pull        don't check/pull the Ollama models ($LLM_MODEL, $EMBED_MODEL)
+  --models "a b"   also pull these extra Ollama models (space-separated, e.g. "qwen3.5:9b granite4.2:8b")
+  --model x        same for a single model; repeatable
 USAGE
 }
-PULL=1
-for arg in "$@"; do
+PULL=1 EXTRA_MODELS=()
+while [[ $# -gt 0 ]]; do
+  arg="$1"
   case "$arg" in
     -h|--help) usage; exit 0 ;;
     --no-pull) PULL=0 ;;
+    --models) [[ $# -ge 2 ]] || die "--models needs a value"; read -r -a _m <<< "$2"; EXTRA_MODELS+=("${_m[@]}"); shift ;;
+    --model)  [[ $# -ge 2 ]] || die "--model needs a value"; EXTRA_MODELS+=("$2"); shift ;;
     *) usage; die "unknown option: $arg" ;;
   esac
+  shift
 done
 
 require_user_systemd
@@ -35,7 +41,7 @@ done
 podman exec kbot-ollama ollama list >/dev/null 2>&1 || die "Ollama didn't come up: podman logs kbot-ollama"
 
 if (( PULL )); then
-  for m in "$EMBED_MODEL" "$LLM_MODEL"; do
+  for m in "$EMBED_MODEL" "$LLM_MODEL" "${EXTRA_MODELS[@]}"; do
     if podman exec kbot-ollama ollama show "$m" >/dev/null 2>&1; then
       echo "  model present: $m"
     else

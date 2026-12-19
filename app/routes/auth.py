@@ -23,19 +23,33 @@ async def login_page(request: Request):
 
 @router.post("/login")
 async def login(request: Request, username: str = Form(...), password: str = Form(...)):
+    # request.client is the socket peer, or the X-Forwarded-For client only when the peer is
+    # listed in KBOT_TRUSTED_PROXIES (see app/serve.py), so it can't be spoofed by a client.
     ip = request.client.host if request.client else "unknown"
-    if not auth.login_limiter.hit(ip):
+    keys = auth.login_keys(ip, username)
+    # Count the attempt up front (refunded on success): concurrent guesses can't all pass a
+    # check-then-record window while argon2 runs.
+    reservation = auth.login_limiter.reserve(*keys)
+    if reservation is None:
         return render(request, "login.html", status_code=429,
                       err="Too many login attempts. Wait a few minutes and try again.")
-    row = await run_in_threadpool(
-        db.fetch_one, "SELECT id, password_hash, is_active FROM users WHERE username = :u",
-        u=username.strip())
-    ok = bool(row and row["is_active"]) and await run_in_threadpool(
-        auth.verify_password, row["password_hash"], password)
-    if not ok:
+    try:
+        row = await run_in_threadpool(
+            db.fetch_one, "SELECT id, password_hash, is_active FROM users WHERE username = :u",
+            u=username.strip())
+        if row and row["is_active"]:
+            ok = await auth.averify_password(row["password_hash"], password)
+        else:  # same argon2 cost, so response time doesn't reveal whether the user exists
+            await auth.averify_password(auth.dummy_hash(), password)
+            ok = False
+    except Exception:
+        auth.login_limiter.refund(reservation)  # a server error is not a failed guess
+        raise
+    if not ok:  # the reserved attempt stays recorded as the failure
         return render(request, "login.html", status_code=401, err="Wrong username or password.",
                       username=username)
-    auth.login_limiter.reset(ip)
+    auth.login_limiter.refund(reservation)
+    auth.login_limiter.reset(keys[1])
     token = await run_in_threadpool(auth.create_session, row["id"])
     resp = redirect("/")
     s = get_settings()
@@ -60,16 +74,27 @@ async def account_page(request: Request, _user=Depends(auth.current_user)):
 @router.post("/account/password")
 async def change_password(current: str = Form(...), new: str = Form(...), confirm: str = Form(...),
                           user=Depends(auth.csrf_user)):
-    row = await run_in_threadpool(db.fetch_one, "SELECT password_hash FROM users WHERE id = :id",
-                                  id=user["id"])
-    if not row or not auth.verify_password(row["password_hash"], current):
-        return redirect("/account", err="Current password is wrong.")
+    key = f"account:{user['id']}"
+    reservation = auth.login_limiter.reserve(key)
+    if reservation is None:
+        return redirect("/account", err="Too many wrong attempts. Wait a few minutes and try again.")
+    try:
+        row = await run_in_threadpool(db.fetch_one, "SELECT password_hash FROM users WHERE id = :id",
+                                      id=user["id"])
+        ok = bool(row) and await auth.averify_password(row["password_hash"], current)
+    except Exception:
+        auth.login_limiter.refund(reservation)  # a server error is not a failed guess
+        raise
+    if not ok:
+        return redirect("/account", err="Current password is wrong.")  # reservation = the failure
+    auth.login_limiter.reset(key)
     if new != confirm:
         return redirect("/account", err="New passwords don't match.")
     if problem := auth.validate_new_password(new):
         return redirect("/account", err=problem)
+    new_hash = await auth.ahash_password(new)
     await run_in_threadpool(db.execute, "UPDATE users SET password_hash = :h WHERE id = :id",
-                            h=auth.hash_password(new), id=user["id"])
+                            h=new_hash, id=user["id"])
     # Sign out every other session of this user.
     await run_in_threadpool(db.execute, "DELETE FROM sessions WHERE user_id = :id AND csrf_token <> :c",
                             id=user["id"], c=user["csrf_token"])

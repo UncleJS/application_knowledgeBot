@@ -1,27 +1,84 @@
+{# SPDX-License-Identifier: AGPL-3.0-or-later #}
+{# Copyright (C) 2026 UncleJS #}
 {% extends "base.html" %}
 {% block title %}Settings · Knowledge Bot{% endblock %}
 {% block content %}
 <section class="card narrow wide-ish">
   <h1>Settings</h1>
+  {% if embed_switching %}
+  <p class="flash flash-err">An embedding-model switch is in progress or did not finish. Chat is paused until it
+    completes; if it failed, run the switch again below.</p>
+  {% endif %}
   <form method="post" action="/settings" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
-    <label>Answer model (Ollama)
-      <input name="llm_model" list="models" value="{{ values.llm_model }}" required>
-      <datalist id="models">{% for m in models %}<option value="{{ m }}">{% endfor %}</datalist>
-      <small class="muted">Installed: {{ models | join(', ') if models else 'Ollama not reachable' }}.
-        Pull more with <code>podman exec kbot-ollama ollama pull &lt;model&gt;</code>.</small>
+    {% if answer_models %}
+    <label>Answer model (installed in Ollama)
+      <select name="llm_model" required>
+        {% if values.llm_model not in answer_models %}
+        <option value="{{ values.llm_model }}" selected>{{ values.llm_model }} (not installed)</option>
+        {% endif %}
+        {% for m in answer_models %}
+        <option value="{{ m }}" {% if m == values.llm_model %}selected{% endif %}>{{ m }}</option>
+        {% endfor %}
+      </select>
+      <small class="muted">Embedding and reranker models are not listed. Pull more with
+        <code>scripts/start.sh --models</code> or <code>podman exec kbot-ollama ollama pull &lt;model&gt;</code>.</small>
     </label>
+    {% else %}
+    <label>Answer model (Ollama model name)
+      <input name="llm_model" value="{{ values.llm_model }}" required maxlength="128" autocomplete="off">
+      <small class="muted">{% if ollama_ok %}No chat models are installed in Ollama yet.{% else %}Ollama is not reachable, so the installed models can't be listed.{% endif %}</small>
+    </label>
+    {% endif %}
     <label>Passages per answer (top-k, 1–20)
       <input name="top_k" type="number" min="1" max="20" value="{{ values.top_k }}">
     </label>
     <label>Temperature (0–1.5, lower = more literal)
       <input name="temperature" type="number" step="0.05" min="0" max="1.5" value="{{ values.temperature }}">
     </label>
+    <label>Context window (num_ctx, tokens, {{ num_ctx_min }}–{{ num_ctx_max }})
+      <input name="num_ctx" type="number" step="1024" min="{{ num_ctx_min }}" max="{{ num_ctx_max }}" value="{{ values.num_ctx }}">
+      <small class="muted">Prompt + passages + answer must fit. Older conversation turns, then the lowest-ranked
+        passages, are left out when they don't. Larger values use more memory in Ollama.</small>
+    </label>
+    <label class="check">
+      <input type="checkbox" name="rerank_enabled" value="1" {% if values.rerank_enabled %}checked{% endif %}>
+      Rerank passages with the cross-encoder (bge-reranker-v2-m3)
+    </label>
+    <label>Minimum rerank score (0–1)
+      <input name="rerank_min_score" type="number" step="0.01" min="0" max="1" value="{{ values.rerank_min_score }}">
+      <small class="muted">Passages scoring below this are ignored; if none pass, the answer is “not found” without
+        asking the model. 0.05 drops only clearly unrelated text; 0 disables the cutoff.</small>
+    </label>
     <label>Extra instructions for the assistant (optional)
       <textarea name="extra_instructions" rows="4" maxlength="4000" placeholder="e.g. Always answer in British English.">{{ values.extra_instructions }}</textarea>
     </label>
-    <p class="muted small">Embedding model: <code>{{ embed_model }}</code> (fixed; changing it needs a full re-index, set <code>KBOT_EMBED_MODEL</code> in the Quadlet units).</p>
     <button class="btn btn-primary" type="submit">Save settings</button>
+  </form>
+</section>
+
+<section class="card narrow wide-ish">
+  <h2>Embedding model</h2>
+  <p>Current: <code>{{ embed_model }}</code> ({{ embed_dim }} dimensions) ·
+    {{ stats.chunks }} indexed chunk(s) from {{ stats.documents }} document(s)
+    {%- if stats.pending %} · {{ stats.pending }} waiting or processing{% endif %}.</p>
+  <p class="flash flash-err small">Switching the embedding model deletes the whole search index and re-indexes
+    every document with the new model. Answers are incomplete until re-indexing finishes, which can take hours
+    for a large library.</p>
+  <form method="post" action="/settings/embedding" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <label>New embedding model (must already be pulled in Ollama)
+      <input name="embed_model" list="embedding-models" required maxlength="128" autocomplete="off"
+             placeholder="e.g. qwen3-embedding:0.6b">
+      {% if embedding_models %}
+      <datalist id="embedding-models">{% for m in embedding_models %}<option value="{{ m }}">{% endfor %}</datalist>
+      <small class="muted">Installed embedding models: {{ embedding_models | join(', ') }}.</small>
+      {% endif %}
+    </label>
+    <label>Type the model name again to confirm
+      <input name="confirm_model" required maxlength="128" autocomplete="off">
+    </label>
+    <button class="btn btn-danger" type="submit">Switch embedding model and re-index everything</button>
   </form>
 </section>
 {% endblock %}
